@@ -15,8 +15,12 @@ import { describe, expect, it } from 'vitest'
  * keeps the utility copy from coming back.
  *
  * `@layer` does not exempt a rule: a layered `!important` beats an unlayered one, so treating layers
- * as allowed would be a loophole rather than a fix. Classes are allowed only when the rule targets
- * the editor's own class names, either directly or below an editor-root ancestor.
+ * as allowed would be a loophole rather than a fix. A rule is scoped only when an editor-root class
+ * (`core-ui-rte`, `rte-wrapper`, `EmojiPickerReact`) belongs to an ancestor compound connected to the
+ * subject through descendant or child combinators. Sibling combinators, editor classes inside
+ * `:not()`/`:has()`/attribute selectors, and a vendor class on the subject alone do not scope a rule.
+ * Editor-owned subject classes (`.tiptap`, `.epr-*`, `.emoji-mart-*`, …) remain allowed, but a
+ * generic alternative inside `:is()`/`:where()` still makes the selector generic.
  *
  * Run order: `pnpm build` (writes dist/style.css), then `pnpm test`.
  *
@@ -28,24 +32,51 @@ const stylesheetPath = resolve(process.cwd(), 'dist/style.css')
 /** At-rules whose contents are not subject to the guard. */
 const ignoredAtRules = new Set(['keyframes', 'font-face', 'page'])
 
+/** Exact editor-root classes that scope the compounds below them. */
+const editorRootClassPattern = /^(core-ui-rte|rte-wrapper|EmojiPickerReact)$/
+
 /** Class names the editor owns; an `!important` rule may target these. */
 const editorClassPattern =
     /^(core-ui-rte|rte-[\w-]+|EmojiPickerReact|epr-[\w-]+|emoji-mart-[\w-]+|tiptap|ProseMirror)$/
 
-/** An ancestor compound selector that scopes the rest of the selector to the editor root. */
-const scopedAncestorPattern = /\.(?:core-ui-rte|rte-wrapper|EmojiPickerReact)(?![\w-])/
+/**
+ * Attribute values that name a layout utility. `[class~="p-1"]` and the substring forms are another
+ * way to target a host utility without writing a class selector.
+ */
+const genericUtilityNamePattern =
+    /^(?:p|pl|pr|pt|pb|px|py|m|ml|mr|mt|mb|mx|my)-(?:\d+(?:\.\d+)?|px|auto)$/
+
+type Combinator = ' ' | '>' | '+' | '~'
+
+type SelectorPart = {
+    /** Combinator between the previous compound and this one; `null` on the first compound. */
+    combinator: Combinator | null
+    compound: string
+}
 
 /** A class-name character; non-ASCII is valid in a class and never part of an escape. */
 const isClassNameCharacter = (character: string) =>
     /[\w-]/.test(character) || character.charCodeAt(0) >= 0x80
 
-/** Split a selector list entry at top-level combinators, ignoring `()` and `[]` contents. */
-const splitSelector = (selector: string): string[] => {
-    const parts: string[] = []
+/** Split a selector list entry into compounds, recording the top-level combinator before each. */
+const splitSelector = (selector: string): SelectorPart[] => {
+    const parts: SelectorPart[] = []
     let current = ''
+    let combinator: Combinator | null = null
     let parentheses = 0
     let brackets = 0
     let quote: string | null = null
+
+    const pushPart = () => {
+        const compound = current.trim()
+        if (!compound) return
+        parts.push({
+            combinator: parts.length === 0 ? null : combinator ?? ' ',
+            compound,
+        })
+        current = ''
+        combinator = null
+    }
 
     for (let index = 0; index < selector.length; index += 1) {
         const character = selector[index] ?? ''
@@ -78,10 +109,60 @@ const splitSelector = (selector: string): string[] => {
         if (character === '[') brackets += 1
         if (character === ']') brackets = Math.max(0, brackets - 1)
 
-        const isTopLevelCombinator =
-            parentheses === 0 && brackets === 0 && /[\s>+~]/.test(character)
-        if (isTopLevelCombinator) {
-            if (current.trim()) parts.push(current.trim())
+        if (parentheses === 0 && brackets === 0 && /[\s>+~]/.test(character)) {
+            pushPart()
+            if (/[>+~]/.test(character)) combinator = character as Combinator
+            continue
+        }
+
+        current += character
+    }
+
+    pushPart()
+    return parts
+}
+
+/** Split an `:is()`/`:where()` argument list on top-level commas. */
+const splitTopLevelCommas = (input: string): string[] => {
+    const alternatives: string[] = []
+    let current = ''
+    let parentheses = 0
+    let brackets = 0
+    let quote: string | null = null
+
+    for (let index = 0; index < input.length; index += 1) {
+        const character = input[index] ?? ''
+
+        if (quote) {
+            current += character
+            if (character === '\\') {
+                current += input[index + 1] ?? ''
+                index += 1
+            } else if (character === quote) {
+                quote = null
+            }
+            continue
+        }
+
+        if (character === '\\') {
+            current += character + (input[index + 1] ?? '')
+            index += 1
+            continue
+        }
+
+        if (character === '"' || character === "'") {
+            quote = character
+            current += character
+            continue
+        }
+
+        if (character === '(') parentheses += 1
+        if (character === ')') parentheses = Math.max(0, parentheses - 1)
+        if (character === '[') brackets += 1
+        if (character === ']') brackets = Math.max(0, brackets - 1)
+
+        if (character === ',' && parentheses === 0 && brackets === 0) {
+            alternatives.push(current.trim())
             current = ''
             continue
         }
@@ -89,8 +170,8 @@ const splitSelector = (selector: string): string[] => {
         current += character
     }
 
-    if (current.trim()) parts.push(current.trim())
-    return parts
+    alternatives.push(current.trim())
+    return alternatives.filter(Boolean)
 }
 
 /** Index of the `)` matching the `(` at `openIndex`; ignores strings and escaped characters. */
@@ -147,7 +228,21 @@ const findClosingBracket = (text: string, openIndex: number): number => {
     return text.length
 }
 
-/** Class names in one compound selector; `:not()`/`:has()` arguments do not constrain the subject. */
+/** Index just after the quoted string that starts at `openIndex`. */
+const skipQuotedString = (text: string, openIndex: number): number => {
+    const quote = text[openIndex]
+    let index = openIndex + 1
+    while (index < text.length && text[index] !== quote) {
+        if (text[index] === '\\') index += 1
+        index += 1
+    }
+    return index + 1
+}
+
+/**
+ * Class names in one compound selector. Classes inside `:is()`/`:where()` count; anything inside
+ * `:not()`, `:has()` or an attribute selector does not constrain the subject.
+ */
 const extractClasses = (compoundSelector: string): string[] => {
     const classes: string[] = []
 
@@ -160,13 +255,7 @@ const extractClasses = (compoundSelector: string): string[] => {
         }
 
         if (character === '"' || character === "'") {
-            const closingQuote = character
-            index += 1
-            while (index < compoundSelector.length && compoundSelector[index] !== closingQuote) {
-                if (compoundSelector[index] === '\\') index += 1
-                index += 1
-            }
-            index += 1
+            index = skipQuotedString(compoundSelector, index)
             continue
         }
 
@@ -205,18 +294,128 @@ const extractClasses = (compoundSelector: string): string[] => {
     return classes
 }
 
+const classAttributePattern =
+    /^\[\s*class\s*(~=|\*=|\^=|\$=|\|=|=)\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|((?:\\.|[^\]\s])+))\s*(?:[is]\s*)?\]$/i
+
+const unescapeCssString = (value: string) => value.replace(/\\(.)/g, '$1')
+
+/** True when a `[class…]` selector in the compound names a generic utility value. */
+const hasGenericUtilityAttribute = (compoundSelector: string): boolean => {
+    for (let index = 0; index < compoundSelector.length; ) {
+        const character = compoundSelector[index] ?? ''
+
+        if (character === '\\') {
+            index += 2
+            continue
+        }
+
+        if (character === '"' || character === "'") {
+            index = skipQuotedString(compoundSelector, index)
+            continue
+        }
+
+        if (character === '[') {
+            const end = findClosingBracket(compoundSelector, index)
+            const match = classAttributePattern.exec(compoundSelector.slice(index, end + 1))
+            if (match) {
+                const rawValue = match[2] ?? match[3] ?? match[4] ?? ''
+                const names = unescapeCssString(rawValue).split(/\s+/).filter(Boolean)
+                if (names.some((name) => genericUtilityNamePattern.test(name))) return true
+            }
+            index = end + 1
+            continue
+        }
+
+        const ignoredPseudo = /^:(?:not|has)\(/i.exec(compoundSelector.slice(index))
+        if (ignoredPseudo) {
+            index = findClosingParenthesis(compoundSelector, index + ignoredPseudo[0].length - 1) + 1
+            continue
+        }
+
+        index += 1
+    }
+
+    return false
+}
+
 /**
- * A selector is a generic utility when the subject (last compound selector) carries at least one
- * class and none of them is an editor class. An editor-root ancestor scopes the whole selector.
+ * A compound is generic when an `:is()`/`:where()` alternative or a class attribute targets a
+ * generic utility, or when it carries classes and none of them is editor-owned.
  */
+const isGenericCompound = (compoundSelector: string): boolean => {
+    if (hasGenericIsAlternative(compoundSelector)) return true
+    if (hasGenericUtilityAttribute(compoundSelector)) return true
+
+    const classes = extractClasses(compoundSelector)
+    return classes.length > 0 && classes.every((className) => !editorClassPattern.test(className))
+}
+
+/** True when any `:is()`/`:where()` alternative is itself generic. */
+const hasGenericIsAlternative = (compoundSelector: string): boolean => {
+    for (let index = 0; index < compoundSelector.length; ) {
+        const character = compoundSelector[index] ?? ''
+
+        if (character === '\\') {
+            index += 2
+            continue
+        }
+
+        if (character === '"' || character === "'") {
+            index = skipQuotedString(compoundSelector, index)
+            continue
+        }
+
+        if (character === '[') {
+            index = findClosingBracket(compoundSelector, index) + 1
+            continue
+        }
+
+        const ignoredPseudo = /^:(?:not|has)\(/i.exec(compoundSelector.slice(index))
+        if (ignoredPseudo) {
+            index = findClosingParenthesis(compoundSelector, index + ignoredPseudo[0].length - 1) + 1
+            continue
+        }
+
+        const listPseudo = /^:(?:is|where)\(/i.exec(compoundSelector.slice(index))
+        if (listPseudo) {
+            const openIndex = index + listPseudo[0].length - 1
+            const end = findClosingParenthesis(compoundSelector, openIndex)
+            const alternatives = splitTopLevelCommas(compoundSelector.slice(openIndex + 1, end))
+            if (alternatives.some(isGenericUtilitySelector)) return true
+            index = end + 1
+            continue
+        }
+
+        index += 1
+    }
+
+    return false
+}
+
+/**
+ * A selector is scoped when an editor-root class owns an ancestor compound and every combinator
+ * between that compound and the subject is descendant (` `) or child (`>`).
+ */
+const isScopedSelector = (parts: SelectorPart[]): boolean => {
+    for (let rootIndex = parts.length - 2; rootIndex >= 0; rootIndex -= 1) {
+        const rootClasses = extractClasses(parts[rootIndex]?.compound ?? '')
+        if (!rootClasses.some((className) => editorRootClassPattern.test(className))) continue
+
+        const connectedByAncestry = parts
+            .slice(rootIndex + 1)
+            .every((part) => part.combinator === ' ' || part.combinator === '>')
+        if (connectedByAncestry) return true
+    }
+
+    return false
+}
+
+/** A selector-list entry is generic when it is not scoped and its subject compound is generic. */
 const isGenericUtilitySelector = (selector: string): boolean => {
     const parts = splitSelector(selector)
     if (parts.length === 0) return false
-
-    if (parts.slice(0, -1).some((part) => scopedAncestorPattern.test(part))) return false
-
-    const classes = extractClasses(parts[parts.length - 1] ?? '')
-    return classes.length > 0 && classes.every((className) => !editorClassPattern.test(className))
+    if (isScopedSelector(parts)) return false
+    return isGenericCompound(parts[parts.length - 1]?.compound ?? '')
 }
 
 /** A rule is exempt when any ancestor at-rule is `@keyframes`, `@font-face` or `@page`. */
@@ -262,12 +461,21 @@ describe('important generic utility classifier', () => {
         '.tiptap,.p-1{padding:.25rem!important}',
         ':is(.p-1){padding:.25rem!important}',
         '.group:hover .group-hover\\:p-1{padding:.25rem!important}',
+        '.rte-wrapper ~ .p-1{padding:.25rem!important}',
+        '.rte-wrapper + .p-1{padding:.25rem!important}',
+        ':not(.core-ui-rte) .p-1{padding:.25rem!important}',
+        'body:has(.core-ui-rte) .p-1{padding:.25rem!important}',
+        ':is(.tiptap, .p-1){padding:.25rem!important}',
+        '[class~="p-1"]{padding:.25rem!important}',
+        '[class*="pl-3"]{padding:.25rem!important}',
+        '[class^="p-1"]{padding:.25rem!important}',
     ])('flags %s', (css) => {
         expect(findOffenders(css)).toHaveLength(1)
     })
 
     it.each([
         '.core-ui-rte .p-1{padding:.25rem!important}',
+        '.core-ui-rte > .p-1{padding:.25rem!important}',
         '.rte-wrapper:not(.p-1) .tiptap{padding:0!important}',
         '.p-1{padding:.25rem}',
         '@keyframes fade{.p-1{opacity:0!important}}',
@@ -289,28 +497,37 @@ describe('built stylesheet (dist/style.css)', () => {
         expect(
             offenders,
             'Generic utility rules with !important beat host-app rules regardless of specificity. ' +
-                'Keep editor rules scoped to an editor-root ancestor or drop the !important. ' +
-                'Offending rules in dist/style.css:\n' +
+                'Keep editor rules scoped below an editor-root ancestor (descendant or child) or ' +
+                'drop the !important. Offending rules in dist/style.css:\n' +
                 offenders.map((offender) => `  - ${offender}`).join('\n'),
         ).toEqual([])
     })
 
-    it('keeps only the editor-scoped !important rules', () => {
+    it('pins every remaining !important declaration to its selector and property', () => {
         expect(existsSync(stylesheetPath)).toBe(true)
 
         const root = postcss.parse(readFileSync(stylesheetPath, 'utf8'), { from: stylesheetPath })
-        const importantSelectors: string[] = []
+        const importantDeclarations: Array<{ selector: string; property: string }> = []
         root.walkRules((rule) => {
-            if (!isInIgnoredAtRule(rule) && hasImportantDeclaration(rule)) {
-                importantSelectors.push(rule.selector)
+            if (isInIgnoredAtRule(rule)) return
+
+            for (const node of rule.nodes) {
+                if (node.type === 'decl' && node.important) {
+                    importantDeclarations.push({ selector: rule.selector, property: node.prop })
+                }
             }
         })
 
         expect(
-            importantSelectors.sort(),
-            'The guard above is only meaningful while the remaining !important rules are the ' +
-                'editor-scoped ones. If a new scoped rule is intentional, update this list; if a ' +
+            importantDeclarations,
+            'The guard above is only meaningful while every remaining !important declaration is ' +
+                'known. These selectors are third-party vendor component roots, not rules scoped ' +
+                'below an editor-root ancestor. If a declaration is intentional, pin it here; if a ' +
                 'generic utility arrives, remove it instead.',
-        ).toEqual(['.EmojiPickerReact', '.emoji-mart-bar'])
+        ).toEqual([
+            { selector: '.EmojiPickerReact', property: '--epr-picker-border-radius' },
+            { selector: '.EmojiPickerReact', property: '--epr-picker-border-color' },
+            { selector: '.emoji-mart-bar', property: 'background' },
+        ])
     })
 })
