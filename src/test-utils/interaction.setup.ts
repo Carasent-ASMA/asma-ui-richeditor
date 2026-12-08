@@ -3,7 +3,9 @@
  *
  * The stylesheet is the subject of the suite, not decoration: every assertion is about a computed
  * colour or a rendered box, and without ui-core's shipped CSS, Tailwind and the toolbar/tiptap rules
- * the elements would report user-agent defaults and the tests would be measuring nothing.
+ * the elements would report user-agent defaults and the tests would be measuring nothing. The
+ * package stylesheet no longer embeds ui-core's CSS (ASMA-9276), so the setup loads
+ * `asma-ui-core/dist/style.css` itself, the way a consumer does.
  *
  * `data-theme` is what `.storybook/preview.ts` sets through `withThemeByDataAttribute`; the tests
  * switch it per theme, so pin the default here to keep an ordering-independent baseline.
@@ -16,6 +18,7 @@
  * are registered so the toolbar, and any screenshot of it, is complete and reproducible offline.
  */
 import { addIcon } from '@iconify/react'
+import 'asma-ui-core/dist/style.css'
 import '../styles/index.scss'
 
 addIcon('tabler:caret-up-down-filled', {
