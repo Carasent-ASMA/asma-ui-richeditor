@@ -1,5 +1,6 @@
 import type { Preview } from '@storybook/react-vite'
 import { withThemeByDataAttribute } from '@storybook/addon-themes'
+import 'asma-ui-core/dist/style.css'
 import '../src/styles/index.scss'
 
 const preview: Preview = {
