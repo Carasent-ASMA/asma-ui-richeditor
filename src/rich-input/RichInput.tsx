@@ -38,6 +38,7 @@ import { resolveDefaultExtensions } from './helpers/EditorExtensions'
 import { useTranslations } from './components/useTranslations'
 import { mediaQueries } from 'asma-types'
 import { resolveFieldMaxHeight, resolveTextMaxHeight } from './helpers/maxHeight'
+import { isRichTextDocEmpty } from './helpers/isEmpty'
 import { useMediaQuery } from './hooks/useMediaQuery.hook'
 import { useOverflowCue } from './hooks/useOverflowCue.hook'
 import { useCaretClearance } from './hooks/useCaretClearance.hook'
@@ -118,6 +119,7 @@ const RichInput: FC<IRichInput> = ({
 
     const [isMultiLine, setIsMultiLine] = useState(false)
     const [isEmpty, setIsEmpty] = useState(true)
+    const [showRequiredError, setShowRequiredError] = useState(false)
     const accessibleName = ariaLabel?.trim() || label?.trim() || title?.trim() || t.rich_text_editor
     const labelId = useId()
     const hasLabel = !!label?.trim()
@@ -180,6 +182,7 @@ const RichInput: FC<IRichInput> = ({
             onBlur: (blurProps) => {
                 props.onBlur?.(blurProps)
                 setFocused(false)
+                setShowRequiredError(Boolean(required) && isRichTextDocEmpty(blurProps.editor.state.doc))
             },
             onFocus: (focusProps) => {
                 props.onFocus?.(focusProps)
@@ -192,11 +195,13 @@ const RichInput: FC<IRichInput> = ({
             },
             onCreate: (createProps) => {
                 props.onCreate?.(createProps)
-                setIsEmpty(createProps.editor.isEmpty)
+                setIsEmpty(isRichTextDocEmpty(createProps.editor.state.doc))
             },
             onUpdate: (updateProps) => {
                 props.onUpdate?.(updateProps)
-                setIsEmpty(updateProps.editor.isEmpty)
+                const nextIsEmpty = isRichTextDocEmpty(updateProps.editor.state.doc)
+                setIsEmpty(nextIsEmpty)
+                if (!nextIsEmpty) setShowRequiredError(false)
                 scheduleMeasure()
             },
         },
@@ -308,7 +313,9 @@ const RichInput: FC<IRichInput> = ({
         if (!editor) return
         if (props.content !== editor.getHTML()) {
             editor.commands.setContent(props.content || '', { emitUpdate: false }) // second arg=false to avoid resetting selection
-            setIsEmpty(editor.isEmpty)
+            const nextIsEmpty = isRichTextDocEmpty(editor.state.doc)
+            setIsEmpty(nextIsEmpty)
+            if (!nextIsEmpty) setShowRequiredError(false)
         }
     }, [props.content, editor])
 
@@ -373,8 +380,18 @@ const RichInput: FC<IRichInput> = ({
     const [replyRef, replyScrollable] = useIsScrollable(fieldCap === 'capped')
     const [attachmentsRef, attachmentsScrollable] = useIsScrollable(fieldCap === 'capped')
 
-    const showError = !readOnly && error
     if (!editor) return null
+
+    const builtInRequiredError =
+        Boolean(required) &&
+        !disabled &&
+        !readOnly &&
+        props.editable !== false &&
+        showRequiredError &&
+        isEmpty &&
+        !error
+    const showError = !readOnly && Boolean(error || builtInRequiredError)
+    const helperTextToDisplay = builtInRequiredError ? t.required : helperText
 
     const showFormatButton = showToolbar ? isMultiLine : true
     const imageUploadTooltipText = imageUploadTooltip?.trim()
@@ -581,7 +598,7 @@ const RichInput: FC<IRichInput> = ({
                         <Toolbar
                             editor={editor}
                             onClose={() => setShowToolbar(false)}
-                            error={error}
+                            error={showError}
                             focused={focused}
                             openLinkDialog={() => setLinkDialogVisible(true)}
                             openEmojiPicker={() => setEmojiPickerVisible(true)}
@@ -593,7 +610,7 @@ const RichInput: FC<IRichInput> = ({
                 </div>
             </LockedTooltip>
 
-            {helperText && (
+            {helperTextToDisplay && (
                 <StyledFormHelperText
                     className={clsx(
                         'm-0 flex items-center gap-1 pt-1 text-base min-h-6',
@@ -601,7 +618,7 @@ const RichInput: FC<IRichInput> = ({
                     )}
                 >
                     {showError && <ErrorOutlineIcon width={20} height={20} />}
-                    {helperText}
+                    {helperTextToDisplay}
                 </StyledFormHelperText>
             )}
 
