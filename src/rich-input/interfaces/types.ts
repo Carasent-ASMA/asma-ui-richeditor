@@ -60,10 +60,6 @@ export interface IRichInput extends UseEditorOptions {
      */
     lockedReason?: React.ReactNode
     helperText?: string
-    /**
-     * Marks the field required: renders the required mark, sets `aria-required`, and shows the
-     * catalog's Required/Obligatorisk message after blur while the trimmed content is empty.
-     */
     required?: boolean
     hideToolbar?: boolean
     noDefaultStyles?: boolean

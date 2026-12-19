@@ -119,7 +119,6 @@ const RichInput: FC<IRichInput> = ({
 
     const [isMultiLine, setIsMultiLine] = useState(false)
     const [isEmpty, setIsEmpty] = useState(true)
-    const [showRequiredError, setShowRequiredError] = useState(false)
     const accessibleName = ariaLabel?.trim() || label?.trim() || title?.trim() || t.rich_text_editor
     const labelId = useId()
     const hasLabel = !!label?.trim()
@@ -182,7 +181,6 @@ const RichInput: FC<IRichInput> = ({
             onBlur: (blurProps) => {
                 props.onBlur?.(blurProps)
                 setFocused(false)
-                setShowRequiredError(Boolean(required) && isRichTextDocEmpty(blurProps.editor.state.doc))
             },
             onFocus: (focusProps) => {
                 props.onFocus?.(focusProps)
@@ -201,7 +199,6 @@ const RichInput: FC<IRichInput> = ({
                 props.onUpdate?.(updateProps)
                 const nextIsEmpty = isRichTextDocEmpty(updateProps.editor.state.doc)
                 setIsEmpty(nextIsEmpty)
-                if (!nextIsEmpty) setShowRequiredError(false)
                 scheduleMeasure()
             },
         },
@@ -313,9 +310,7 @@ const RichInput: FC<IRichInput> = ({
         if (!editor) return
         if (props.content !== editor.getHTML()) {
             editor.commands.setContent(props.content || '', { emitUpdate: false }) // second arg=false to avoid resetting selection
-            const nextIsEmpty = isRichTextDocEmpty(editor.state.doc)
-            setIsEmpty(nextIsEmpty)
-            if (!nextIsEmpty) setShowRequiredError(false)
+            setIsEmpty(isRichTextDocEmpty(editor.state.doc))
         }
     }, [props.content, editor])
 
@@ -380,18 +375,8 @@ const RichInput: FC<IRichInput> = ({
     const [replyRef, replyScrollable] = useIsScrollable(fieldCap === 'capped')
     const [attachmentsRef, attachmentsScrollable] = useIsScrollable(fieldCap === 'capped')
 
+    const showError = !readOnly && error
     if (!editor) return null
-
-    const builtInRequiredError =
-        Boolean(required) &&
-        !disabled &&
-        !readOnly &&
-        props.editable !== false &&
-        showRequiredError &&
-        isEmpty &&
-        !error
-    const showError = !readOnly && Boolean(error || builtInRequiredError)
-    const helperTextToDisplay = builtInRequiredError ? t.required : helperText
 
     const showFormatButton = showToolbar ? isMultiLine : true
     const imageUploadTooltipText = imageUploadTooltip?.trim()
@@ -598,7 +583,7 @@ const RichInput: FC<IRichInput> = ({
                         <Toolbar
                             editor={editor}
                             onClose={() => setShowToolbar(false)}
-                            error={showError}
+                            error={error}
                             focused={focused}
                             openLinkDialog={() => setLinkDialogVisible(true)}
                             openEmojiPicker={() => setEmojiPickerVisible(true)}
@@ -610,7 +595,7 @@ const RichInput: FC<IRichInput> = ({
                 </div>
             </LockedTooltip>
 
-            {helperTextToDisplay && (
+            {helperText && (
                 <StyledFormHelperText
                     className={clsx(
                         'm-0 flex items-center gap-1 pt-1 text-base min-h-6',
@@ -618,7 +603,7 @@ const RichInput: FC<IRichInput> = ({
                     )}
                 >
                     {showError && <ErrorOutlineIcon width={20} height={20} />}
-                    {helperTextToDisplay}
+                    {helperText}
                 </StyledFormHelperText>
             )}
 

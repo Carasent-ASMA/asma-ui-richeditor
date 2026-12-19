@@ -65,7 +65,6 @@ export function useTranslations(locale: ILocale = 'en') {
         const validationLocale = locale === 'no' ? 'nb' : 'en'
         return {
             ...base,
-            required: getValidationMessage(validationLocale, 'required'),
             link_url_required: getValidationMessage(validationLocale, 'required'),
             link_url_invalid: getValidationMessage(validationLocale, 'invalid_url'),
         }
