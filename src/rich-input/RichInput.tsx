@@ -597,13 +597,11 @@ const RichInput: FC<IRichInput> = ({
 
             {helperText && (
                 <StyledFormHelperText
-                    className={clsx(
-                        'm-0 flex items-center gap-1 pt-1 text-base min-h-6',
-                        showError ? 'text-error-500' : 'text-delta-600',
-                    )}
+                    error={showError}
+                    className='m-0 flex items-start gap-1 pt-1 text-base min-h-6'
                 >
-                    {showError && <ErrorOutlineIcon width={20} height={20} />}
-                    {helperText}
+                    {showError && <ErrorOutlineIcon width={20} height={20} className='shrink-0' />}
+                    <span className='min-w-0 break-words'>{helperText}</span>
                 </StyledFormHelperText>
             )}
 
