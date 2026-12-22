@@ -1,3 +1,4 @@
+import { getValidationMessage } from 'asma-core-helpers/validation'
 import { Editor } from '@tiptap/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -59,6 +60,21 @@ describe('ASMA-8073 — LinkDialog validates the URL', () => {
         await userEvent.click(addLinkButton(container))
 
         expect(container.textContent).toContain('Enter a valid URL, like https://example.com.')
+        expect(editor.isActive('link')).toBe(false)
+
+        editor.destroy()
+    })
+
+    it('shows the Norwegian invalid-URL message for a non-URL value', async () => {
+        const editor = new Editor({ extensions: resolveDefaultExtensions() })
+        const { container } = mount(<LinkDialog open setOpen={() => undefined} editor={editor} locale='no' />)
+        const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="link-input-field"]')!
+
+        await userEvent.fill(textarea, 'not a url')
+        await userEvent.click(addLinkButton(container))
+
+        expect(container.textContent).toContain(getValidationMessage('nb', 'invalid_url'))
+        expect(container.textContent).not.toContain(getValidationMessage('en', 'invalid_url'))
         expect(editor.isActive('link')).toBe(false)
 
         editor.destroy()

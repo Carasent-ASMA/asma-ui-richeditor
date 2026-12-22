@@ -38,6 +38,7 @@ import { resolveDefaultExtensions } from './helpers/EditorExtensions'
 import { useTranslations } from './components/useTranslations'
 import { mediaQueries } from 'asma-types'
 import { resolveFieldMaxHeight, resolveTextMaxHeight } from './helpers/maxHeight'
+import { isRichTextDocEmpty } from './helpers/isEmpty'
 import { useMediaQuery } from './hooks/useMediaQuery.hook'
 import { useOverflowCue } from './hooks/useOverflowCue.hook'
 import { useCaretClearance } from './hooks/useCaretClearance.hook'
@@ -192,11 +193,12 @@ const RichInput: FC<IRichInput> = ({
             },
             onCreate: (createProps) => {
                 props.onCreate?.(createProps)
-                setIsEmpty(createProps.editor.isEmpty)
+                setIsEmpty(isRichTextDocEmpty(createProps.editor.state.doc))
             },
             onUpdate: (updateProps) => {
                 props.onUpdate?.(updateProps)
-                setIsEmpty(updateProps.editor.isEmpty)
+                const nextIsEmpty = isRichTextDocEmpty(updateProps.editor.state.doc)
+                setIsEmpty(nextIsEmpty)
                 scheduleMeasure()
             },
         },
@@ -308,7 +310,7 @@ const RichInput: FC<IRichInput> = ({
         if (!editor) return
         if (props.content !== editor.getHTML()) {
             editor.commands.setContent(props.content || '', { emitUpdate: false }) // second arg=false to avoid resetting selection
-            setIsEmpty(editor.isEmpty)
+            setIsEmpty(isRichTextDocEmpty(editor.state.doc))
         }
     }, [props.content, editor])
 
@@ -595,13 +597,11 @@ const RichInput: FC<IRichInput> = ({
 
             {helperText && (
                 <StyledFormHelperText
-                    className={clsx(
-                        'm-0 flex items-center gap-1 pt-1 text-base min-h-6',
-                        showError ? 'text-error-500' : 'text-delta-600',
-                    )}
+                    error={showError}
+                    className='m-0 flex items-start gap-1 pt-1 text-base min-h-6'
                 >
-                    {showError && <ErrorOutlineIcon width={20} height={20} />}
-                    {helperText}
+                    {showError && <ErrorOutlineIcon width={20} height={20} className='shrink-0 mt-0.5' />}
+                    <span className='min-w-0 break-words'>{helperText}</span>
                 </StyledFormHelperText>
             )}
 
