@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { playwright } from '@vitest/browser-playwright'
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vitest/config'
-import packageJson from './package.json'
+import packageJson from './package.json' with { type: 'json' }
 
 /**
  * Test configuration for asma-ui-richeditor.
